@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Local Cloud — Upload & Retrieve</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <style>
+    body { background:#f6f8fb; font-family: Arial, sans-serif; }
+    .upload-area { border:2px dashed #dbe7ff; background:#fff; padding:20px; border-radius:10px; cursor:default; }
+    .upload-area.dragover { background:#eef6ff; border-color:#6ea8fe; }
+    .thumb { width:64px; height:48px; object-fit:cover; border-radius:6px; border:1px solid #eaf0ff; }
+    .file-name { max-width:320px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  </style>
+</head>
+<body>
+  <div class="container py-4">
+    <h2 class="text-center mb-3">Cloud-Based File Upload And Retrieval System</h2>
+
+    <div class="row mb-3">
+      <div class="col-md-8 offset-md-2">
+        <!-- Note: upload-area click no longer opens file chooser -->
+        <div id="drop" class="upload-area text-center" tabindex="0">
+          <i class="fa fa-cloud-upload-alt fa-2x text-primary"></i>
+          <p class="mb-1">Drag & drop files here or <button id="chooseBtn" class="btn btn-sm btn-link">choose</button></p>
+          <input id="fileInput" type="file" multiple style="display:none;">
+          <div class="mt-2">
+            <button id="uploadBtn" class="btn btn-primary btn-sm"><i class="fa fa-upload"></i> Upload</button>
+            <span id="status" class="ms-3 text-muted"></span>
+          </div>
+          <div class="progress mt-2" style="height:10px; display:none;">
+            <div id="progressBar" class="progress-bar" style="width:0%">0%</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="row mb-2">
+      <div class="col-md-8 offset-md-2 d-flex justify-content-between">
+        <input id="search" class="form-control form-control-sm w-50" placeholder="Search filename...">
+        <div>
+          <span class="me-2">Sort:</span>
+          <a href="#" class="me-2 sort" data-key="original_name">Name</a>
+          <a href="#" class="me-2 sort" data-key="size">Size</a>
+          <a href="#" class="sort" data-key="mtime">Date</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="col-md-8 offset-md-2">
+        <div class="card">
+          <div class="card-body p-0">
+            <table class="table mb-0">
+              <thead class="table-light">
+                <tr>
+                  <th style="width:80px"></th>
+                  <th>Filename</th>
+                  <th style="width:120px">Size</th>
+                  <th style="width:180px">Uploaded</th>
+                  <th style="width:200px">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="filesBody">
+                <tr><td colspan="5" class="text-center p-4 text-muted">Loading files...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+<script>
+const fileInput = document.getElementById('fileInput');
+const drop = document.getElementById('drop');
+const chooseBtn = document.getElementById('chooseBtn');
+const uploadBtn = document.getElementById('uploadBtn');
+const status = document.getElementById('status');
+const progressWrap = document.querySelector('.progress');
+const progressBar = document.getElementById('progressBar');
+const filesBody = document.getElementById('filesBody');
+const search = document.getElementById('search');
+
+let filesCache = [];
+let sortKey = 'mtime';
+let sortDir = 'desc';
+
+// Only the "Choose" button opens chooser now
+chooseBtn.addEventListener('click', () => fileInput.click());
+
+// Keep drag-and-drop behavior (drop sets the fileInput.files) but DO NOT open chooser on click
+['dragenter','dragover'].forEach(e => {
+  drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('dragover'); });
+});
+['dragleave','drop'].forEach(e => {
+  drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove('dragover'); });
+});
+drop.addEventListener('drop', ev => { ev.preventDefault(); if(ev.dataTransfer.files.length) fileInput.files = ev.dataTransfer.files; });
+
+fileInput.addEventListener('change', () => {
+  status.textContent = `${fileInput.files.length} selected`;
+});
+
+uploadBtn.addEventListener('click', async () => {
+  const files = fileInput.files;
+  if(!files || files.length === 0){ alert('Choose files first'); return; }
+  const fd = new FormData();
+  for(const f of files) fd.append('file', f);
+
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST','/upload', true);
+
+  xhr.upload.onprogress = e => {
+    if(e.lengthComputable){
+      const pct = Math.round((e.loaded / e.total)*100);
+      progressWrap.style.display = 'block';
+      progressBar.style.width = pct + '%';
+      progressBar.textContent = pct + '%';
+    }
+  };
+
+  xhr.onload = async () => {
+    progressWrap.style.display = 'none';
+    progressBar.style.width = '0%';
+    progressBar.textContent = '0%';
+    if(xhr.status >= 200 && xhr.status < 300){
+      try {
+        const res = JSON.parse(xhr.responseText);
+        if(res.success){
+          status.textContent = 'Uploaded';
+          // CLEAR selection but do NOT trigger chooser
+          fileInput.value = '';
+          await fetchFiles();
+        } else {
+          alert('Upload error: ' + (res.error||'unknown'));
+        }
+      } catch(err){
+        alert('Upload completed but response parse failed');
+      }
+    } else {
+      alert('Upload failed: ' + xhr.status);
+    }
+  };
+
+  xhr.onerror = () => { progressWrap.style.display = 'none'; alert('Upload error'); };
+  xhr.send(fd);
+  status.textContent = 'Uploading...';
+});
+
+async function fetchFiles(){
+  filesBody.innerHTML = '<tr><td colspan="5" class="text-center p-4 text-muted">Loading files...</td></tr>';
+  try {
+    const res = await fetch('/files');
+    const data = await res.json();
+    filesCache = data.files || [];
+    render();
+  } catch(err){
+    filesBody.innerHTML = '<tr><td colspan="5" class="text-center p-4 text-danger">Failed to load</td></tr>';
+  }
+}
+
+function bytesToKB(n){ return (n/1024).toFixed(2) + ' KB'; }
+function humanTime(iso){ try { return new Date(iso).toLocaleString(); } catch(e){ return '—'; } }
+
+function render(){
+  const q = (search.value||'').toLowerCase().trim();
+  let list = filesCache.slice();
+  // normalize fields
+  list = list.map(f => ({
+    original_name: f.original_name || f.name || f.stored_name || '',
+    stored_name: f.stored_name || f.name || f.stored || '',
+    size: f.size || f.size_in_bytes || 0,
+    mtime: f.mtime || f.time || f.last_modified || ''
+  }));
+
+  if(q) list = list.filter(f => (f.original_name||'').toLowerCase().includes(q) || (f.stored_name||'').toLowerCase().includes(q));
+
+  list.sort((a,b) => {
+    let A = a[sortKey], B = b[sortKey];
+    if(sortKey === 'size'){ A = Number(A); B = Number(B); }
+    if(A < B) return sortDir==='asc' ? -1 : 1;
+    if(A > B) return sortDir==='asc' ? 1 : -1;
+    return 0;
+  });
+
+  if(list.length === 0){
+    filesBody.innerHTML = '<tr><td colspan="5" class="text-center p-4 text-muted">No files</td></tr>';
+    return;
+  }
+
+  filesBody.innerHTML = '';
+  list.forEach(f => {
+    const isImage = /\.(jpe?g|png|gif|bmp|webp)$/i.test(f.stored_name || f.original_name || '');
+    const thumb = isImage ? `<img src="/raw/${encodeURIComponent(f.stored_name)}" class="thumb me-2">` : `<div style="width:64px;height:48px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:#f3f6fb;border:1px solid #e6eefc"><i class="fa fa-file fa-lg text-secondary"></i></div>`;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${thumb}</td>
+      <td><div class="file-name">${f.original_name}</div><div class="text-muted small">${f.stored_name}</div></td>
+      <td>${bytesToKB(f.size)}</td>
+      <td>${humanTime(f.mtime)}</td>
+      <td>
+        <a class="btn btn-sm btn-outline-primary me-1" href="/download/${encodeURIComponent(f.stored_name)}"><i class="fa fa-download me-1"></i>Download</a>
+        <button class="btn btn-sm btn-danger" onclick="deleteFile('${encodeURIComponent(f.stored_name)}')"><i class="fa fa-trash"></i>Delete</button>
+      </td>`;
+    filesBody.appendChild(tr);
+  });
+}
+
+async function deleteFile(encName){
+  if(!confirm('Delete this file?')) return;
+  try {
+    const res = await fetch('/delete/' + encName, { method: 'DELETE' });
+    const data = await res.json();
+    if(res.ok && data.deleted) {
+      alert('Deleted');
+      fetchFiles();
+    } else {
+      alert('Delete failed: ' + (data.error || 'unknown'));
+    }
+  } catch(e){
+    alert('Delete request failed');
+  }
+}
+
+document.querySelectorAll('.sort').forEach(el => {
+  el.addEventListener('click', ev => {
+    ev.preventDefault();
+    const key = el.getAttribute('data-key');
+    if(sortKey === key) sortDir = (sortDir === 'asc') ? 'desc' : 'asc'; else { sortKey = key; sortDir = 'asc'; }
+    render();
+  });
+});
+search.addEventListener('input', render);
+
+fetchFiles();
+</script>
+
+</body>
+</html>
